@@ -24,7 +24,8 @@ class PaymentSuccessService
      */
     public static function apply(Payments $payment, string $txnId): bool
     {
-        if ((int) $payment->status !== 0) {
+        // 仅已支付/已退款不可重复入账；失败(3)可因重试成功/延迟回调转为已支付，由订单状态门闩兜底幂等
+        if (in_array((int) $payment->status, [1, 2], true)) {
             return false;
         }
 

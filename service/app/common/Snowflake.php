@@ -23,7 +23,8 @@ class Snowflake
                 SnowflakeSDK::DEFAULT_WORKER_BITS,
                 SnowflakeSDK::DEFAULT_DATACENTER_BITS,
                 SnowflakeSDK::DEFAULT_SEQUENCE_BITS,
-                $startTimestamp
+                $startTimestamp,
+                new RedisSequenceResolver($workerId, $datacenterId)
             );
         }
     }

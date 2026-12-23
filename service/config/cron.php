@@ -24,6 +24,9 @@ return [
     // 未付款订单超时自动取消（分钟）
     'unpaid_cancel_minutes' => 30,
 
+    // PayPal 待支付单保留窗口（分钟）：买家批准/捕获窗口约 3h+3h，窗口内不强行本地作废
+    'paypal_pending_hold_minutes' => 360,
+
     // 推荐计算统计窗口（天）
     'recommendation_days' => 90,
 

@@ -5,6 +5,7 @@
 
 namespace app\process;
 
+use app\common\DistributedLock;
 use app\common\Money;
 use app\model\Orders;
 use app\model\OrderItems;
@@ -32,7 +33,8 @@ class SettlementCron
         while (true) {
             $start = microtime(true);
             try {
-                self::run();
+                // 多实例互斥：同一时刻只允许一个实例执行
+                DistributedLock::once('lock:cron:settlement', fn () => self::run(), 1800);
             } catch (\Throwable $e) {
                 Log::error('SettlementCron 执行异常: ' . $e->getMessage());
             }

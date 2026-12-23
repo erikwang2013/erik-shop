@@ -28,6 +28,9 @@ return [
         'deleted_user_grace' => 30,     // 删除请求宽限期30天
     ],
 
+    // 数据导出文件目录（多实例 LB 需指向共享存储，如 NFS/共享卷）
+    'exports_path' => getenv('PRIVACY_EXPORTS_PATH') ?: runtime_path() . '/privacy-exports',
+
     // 数据删除时保留的字段（税务审计）
     'retain_on_deletion' => [
         'orders.order_no',

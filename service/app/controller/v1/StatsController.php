@@ -43,7 +43,7 @@ class StatsController extends \app\controller\BaseApiController
 
         $data = [
             'app' => 'Shop',
-            'version' => '1.5.7',
+            'version' => '1.5.8',
             'timestamp' => date('c'),
             'total' => [
                 'users' => Users::count(),

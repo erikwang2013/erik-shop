@@ -54,7 +54,7 @@ class DocumentController extends \app\controller\BaseApiController
     private function getOrGenerate(Orders $order, string $type, string $title): \support\Response
     {
         $doc = OrderDocuments::where('order_id', $order->id)->where('type', $type)->first();
-        if ($doc && is_file(public_path() . $doc->file_path)) {
+        if ($doc && is_file(public_path() . $doc->file_path) && filesize(public_path() . $doc->file_path) > 0) {
             return ApiResponse::success([
                 'file_url' => $doc->file_path,
                 'generated_at' => $doc->generated_at,

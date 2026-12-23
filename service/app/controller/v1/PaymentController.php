@@ -74,12 +74,17 @@ class PaymentController extends \app\controller\BaseApiController
             return ApiResponse::fail('订单状态不可支付', 422);
         }
 
-        // 幂等：订单粒度锁内查待支付记录，重复请求复用同一支付单，不再重复创建/调网关
-        // TTL 120s 覆盖 Stripe/PayPal 网关调用耗时，避免锁提前过期后读到未写 gateway_data 的待支付单
+        // 幂等：订单粒度锁内刷新订单状态并查待支付记录，重复请求复用同一支付单，不再重复创建/调网关
+        // TTL 120s 覆盖 Stripe/PayPal 网关调用耗时；与 OrderController 取消/UnpaidOrderCron 共用此锁
         try {
             return DistributedLock::run('lock:payment:' . $order->id, function () use ($order, $userId, $gateway, $method, $request) {
+                $order->refresh();
+                if ((int) $order->status !== 0) {
+                    return ApiResponse::fail('订单状态不可支付', 422);
+                }
+
                 $existing = Payments::where('order_id', $order->id)->where('status', 0)->first();
-                if ($existing) {
+                if ($existing && (string) $existing->transaction_no !== '') {
                     // 复用待支付单：client_secret 从创建时落库的 gateway_data 还原（如 Stripe 需前端确认）
                     $gatewayData = json_decode((string) $existing->gateway_data, true) ?: [];
                     return ApiResponse::success([
@@ -94,27 +99,34 @@ class PaymentController extends \app\controller\BaseApiController
                     ], '支付创建成功');
                 }
 
-                // 创建支付记录
-                $payment = Payments::create([
-                    'order_id' => $order->id,
-                    'user_id' => $userId,
-                    'gateway' => $gateway,
-                    'method' => $method,
-                    'amount' => $order->pay_amount,
-                    'currency_code' => $order->currency_code,
-                    'status' => 0,  // 待支付
-                ]);
+                if ($existing) {
+                    // 上次网关调用结果未知（超时/断连）留下的待支付单：复用同一记录与幂等键重试
+                    $payment = $existing;
+                    $gateway = (string) $payment->gateway;
+                    $method = (string) $payment->method;
+                } else {
+                    // 创建支付记录
+                    $payment = Payments::create([
+                        'order_id' => $order->id,
+                        'user_id' => $userId,
+                        'gateway' => $gateway,
+                        'method' => $method,
+                        'amount' => $order->pay_amount,
+                        'currency_code' => $order->currency_code,
+                        'status' => 0,  // 待支付
+                    ]);
 
-                // 风控旁路打分（支付事件，bypass 模式不阻断）
-                $riskContext = [
-                    'user_id' => $userId,
-                    'ip' => $request->getRealIp(),
-                    'amount' => (string) $order->pay_amount, // 金额入参统一字符串（RiskEngine 内归一）
-                    'order_id' => $order->id,
-                ];
-                RiskEngine::log('payment_create', $riskContext, RiskEngine::score('payment_create', $riskContext));
+                    // 风控旁路打分（支付事件，bypass 模式不阻断）
+                    $riskContext = [
+                        'user_id' => $userId,
+                        'ip' => $request->getRealIp(),
+                        'amount' => (string) $order->pay_amount, // 金额入参统一字符串（RiskEngine 内归一）
+                        'order_id' => $order->id,
+                    ];
+                    RiskEngine::log('payment_create', $riskContext, RiskEngine::score('payment_create', $riskContext));
+                }
 
-                // 调用支付网关
+                // 调用支付网关（payment_id 作为网关幂等键，重试复用同一交易）
                 try {
                     $gatewayObj = Gateway::make($gateway);
                     $result = $gatewayObj->createPayment([
@@ -122,6 +134,7 @@ class PaymentController extends \app\controller\BaseApiController
                         'currency' => $order->currency_code,
                         'order_id' => $order->id,
                         'order_no' => $order->order_no,
+                        'payment_id' => (string) $payment->id,
                         'methods' => [$method],
                     ]);
                 } catch (\InvalidArgumentException $e) {
@@ -129,11 +142,18 @@ class PaymentController extends \app\controller\BaseApiController
                     $payment->save();
                     return ApiResponse::fail('不支持的支付网关: ' . $gateway, 422);
                 } catch (CircuitBreakerOpenException $e) {
-                    // 熔断中：服务暂不可用（503），用户稍后可重试
-                    $payment->status = 3;
-                    $payment->save();
+                    // 熔断中：未调用网关，保留待支付单以便稍后重试（同一记录/幂等键）
                     return ApiResponse::fail('支付服务暂不可用，请稍后重试', 503);
                 } catch (\Throwable $e) {
+                    if (self::isAmbiguousGatewayError($e)) {
+                        // 结果未知（超时/断连）：保持待支付并保留幂等键，重试复用同一网关交易
+                        $payment->gateway_data = json_encode(['error' => $e->getMessage()], JSON_UNESCAPED_UNICODE);
+                        $payment->save();
+                        \support\Log::warning('支付创建结果未知，保留待支付重试 [gateway=' . $gateway . ', order=' . $order->order_no . ']: ' . $e->getMessage(), [
+                            'payment_id' => $payment->id,
+                        ]);
+                        return ApiResponse::fail('支付服务响应超时，请稍后重试', 503);
+                    }
                     $payment->status = 3;
                     $payment->save();
                     \support\Log::error('支付创建失败 [gateway=' . $gateway . ', order=' . $order->order_no . ']: ' . $e->getMessage(), [
@@ -141,6 +161,26 @@ class PaymentController extends \app\controller\BaseApiController
                         'trace' => $e->getTraceAsString(),
                     ]);
                     return ApiResponse::fail('支付网关错误，请稍后重试', 500);
+                }
+
+                // 网关调用期间订单可能被取消/驳回：撤销刚创建的网关交易，避免已取消订单仍可支付
+                $order->refresh();
+                if ((int) $order->status !== 0) {
+                    try {
+                        $gatewayObj->cancelPayment((string) $result['txn_id']);
+                    } catch (\Throwable $e) {
+                        \support\Log::warning('订单状态已变化，撤销网关支付失败 [order=' . $order->order_no . ']: ' . $e->getMessage(), [
+                            'payment_id' => $payment->id,
+                        ]);
+                    }
+                    $payment->status = 3;
+                    $payment->transaction_no = $result['txn_id'];
+                    $payment->gateway_data = json_encode([
+                        'reason' => 'order_status_changed',
+                        'status' => $result['status'] ?? '',
+                    ], JSON_UNESCAPED_UNICODE);
+                    $payment->save();
+                    return ApiResponse::fail('订单状态已变化，请刷新后重试', 422);
                 }
 
                 // 记录网关交易号与创建结果（client_secret 供重试/前端确认复用）
@@ -157,8 +197,8 @@ class PaymentController extends \app\controller\BaseApiController
                     'order_no' => $order->order_no,
                     'amount' => $order->pay_amount,
                     'currency' => $order->currency_code,
-                    'gateway' => $gateway,
-                    'method' => $method,
+                    'gateway' => $payment->gateway,
+                    'method' => $payment->method,
                     'client_secret' => $result['client_secret'] ?? '',
                     'txn_id' => $result['txn_id'],
                 ], '支付创建成功');
@@ -172,6 +212,16 @@ class PaymentController extends \app\controller\BaseApiController
             ]);
             return ApiResponse::fail('支付创建失败，请稍后重试', 500);
         }
+    }
+
+    /**
+     * 网关调用结果是否未知（连接超时/中断/5xx）：远端可能已创建交易，不能按失败处理
+     */
+    private static function isAmbiguousGatewayError(\Throwable $e): bool
+    {
+        return $e instanceof \GuzzleHttp\Exception\ConnectException
+            || $e instanceof \GuzzleHttp\Exception\ServerException
+            || $e instanceof \Stripe\Exception\ApiConnectionException;
     }
 
     /**

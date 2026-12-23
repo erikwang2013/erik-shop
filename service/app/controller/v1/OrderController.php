@@ -13,6 +13,7 @@ use app\common\DistributedLock;
 use app\common\InventoryLogger;
 use app\common\OrderCancellation;
 use app\common\OrderPricing;
+use app\common\PendingPaymentGuard;
 use app\common\RiskEngine;
 use app\model\Orders;
 use app\model\OrderItems;
@@ -423,7 +424,16 @@ class OrderController extends \app\controller\BaseApiController
         }
 
         try {
-            OrderCancellation::cancel($order, [0], 'user', '用户取消订单');
+            // 与 PaymentController::create 共用支付锁：先撤销待支付网关交易，再取消订单
+            return DistributedLock::run('lock:payment:' . $order->id, function () use ($order) {
+                if (!PendingPaymentGuard::closePending($order)) {
+                    return ApiResponse::fail('订单支付处理中，请稍后再试', 422);
+                }
+                OrderCancellation::cancel($order, [0], 'user', '用户取消订单');
+                return ApiResponse::success(null, '订单已取消');
+            });
+        } catch (LockTimeoutException $e) {
+            return ApiResponse::fail('操作繁忙，请稍后重试', 429);
         } catch (BusinessException $e) {
             return ApiResponse::fail($e->getMessage(), 422);
         } catch (\Throwable $e) {
@@ -433,7 +443,5 @@ class OrderController extends \app\controller\BaseApiController
             ]);
             return ApiResponse::fail('订单取消失败，请稍后重试', 500);
         }
-
-        return ApiResponse::success(null, '订单已取消');
     }
 }

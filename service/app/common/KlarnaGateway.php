@@ -136,4 +136,10 @@ class KlarnaGateway implements PaymentGatewayInterface
         // Klarna 退款直接使用 ordermanagement 的 order_id，无需解析
         return $txnId;
     }
+
+    public function cancelPayment(string $txnId): bool
+    {
+        // Klarna 会话自动过期，无取消接口；保守返回 false 不强行取消订单
+        return false;
+    }
 }

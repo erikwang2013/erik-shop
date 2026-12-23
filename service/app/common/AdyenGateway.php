@@ -157,4 +157,10 @@ class AdyenGateway implements PaymentGatewayInterface
         // Adyen 退款使用 paymentPspReference，由支付回调带回，此处原样返回
         return $txnId;
     }
+
+    public function cancelPayment(string $txnId): bool
+    {
+        // Adyen 会话自动过期，无取消接口；保守返回 false 不强行取消订单
+        return false;
+    }
 }

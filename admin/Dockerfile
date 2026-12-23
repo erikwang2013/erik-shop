@@ -11,6 +11,12 @@ RUN docker-php-ext-install pdo pdo_mysql -j$(nproc) pcntl
 
 # enable opcache and pcntl
 RUN docker-php-ext-enable opcache pcntl
+
+# redis extension: session 共享 + Snowflake Redis 序列号
+RUN apk add --no-cache --virtual .build-deps $PHPIZE_DEPS \
+    && pecl install redis \
+    && docker-php-ext-enable redis \
+    && apk del .build-deps
 RUN docker-php-source delete \
     rm -rf /var/cache/apk/*
 

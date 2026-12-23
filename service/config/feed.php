@@ -24,8 +24,8 @@ return [
         'feed_url' => getenv('APP_URL') . '/feed/meta.xml',
     ],
 
-    // Feed 文件存储路径
-    'output_path' => base_path() . '/public/feed/',
+    // Feed 文件存储路径（多实例 LB 需指向共享存储，如 NFS/共享卷）
+    'output_path' => getenv('FEED_OUTPUT_PATH') ?: base_path() . '/public/feed/',
 
     // 定时更新间隔（分钟）
     'sync_interval' => 60,              // 每小时

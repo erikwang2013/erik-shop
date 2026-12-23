@@ -5,47 +5,36 @@
 
 namespace support;
 
-use Illuminate\Redis\RedisManager;
-
 /**
- * Redis 门面（基于 illuminate/redis + phpredis 扩展）
- * 替代缺失的 webman/redis 插件，使用 config/redis.php 的连接配置
+ * Admin Redis 门面（直接使用 phpredis；admin 未引入 illuminate/redis）
+ * 配置来自 env REDIS_HOST / REDIS_PORT / REDIS_PASS，db0 前缀 shop:
  *
  * 用法：
  *   support\Redis::get('key')
- *   support\Redis::set('key', 'value', 3600)
- *   support\Redis::connection('session')->get('key')
+ *   support\Redis::incr('key')
  */
 class Redis
 {
-    private static ?RedisManager $manager = null;
+    private static ?\Redis $client = null;
 
-    public static function manager(): RedisManager
+    public static function connection(?string $name = null): \Redis
     {
-        if (static::$manager === null) {
-            $config = config('redis', []);
-            $connections = [];
-            foreach ($config as $name => $conn) {
-                if (is_array($conn) && isset($conn['host'])) {
-                    $connections[$name] = $conn;
-                }
+        if (self::$client === null) {
+            $redis = new \Redis();
+            $redis->connect(getenv('REDIS_HOST') ?: '127.0.0.1', (int) (getenv('REDIS_PORT') ?: 6379), 2.0);
+            $pass = getenv('REDIS_PASS');
+            if ($pass !== false && $pass !== '') {
+                $redis->auth($pass);
             }
-            if (empty($connections)) {
-                $connections = ['default' => []];
-            }
-            // $app 容器参数仅在启用事件时使用（默认关闭），传空对象即可
-            static::$manager = new RedisManager(new \stdClass(), 'phpredis', $connections);
+            $redis->select(0);
+            $redis->setOption(\Redis::OPT_PREFIX, 'shop:');
+            self::$client = $redis;
         }
-        return static::$manager;
-    }
-
-    public static function connection(?string $name = null)
-    {
-        return static::manager()->connection($name);
+        return self::$client;
     }
 
     public static function __callStatic(string $method, array $args)
     {
-        return static::connection()->{$method}(...$args);
+        return self::connection()->{$method}(...$args);
     }
 }

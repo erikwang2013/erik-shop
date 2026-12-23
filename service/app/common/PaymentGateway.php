@@ -53,6 +53,8 @@ class StripeGateway implements PaymentGatewayInterface
 
     private function doCreatePayment(array $data): array
     {
+        // 幂等键绑定本地支付单：网关超时重试复用同一 PaymentIntent，不重复创建交易
+        $idempotencyKey = 'shop_pay_' . ($data['payment_id'] ?? $data['order_no'] ?? $data['order_id'] ?? uniqid('', true));
         $intent = $this->client->paymentIntents->create([
             'amount' => Money::toIntCents((string) $data['amount']),
             'currency' => strtolower($data['currency']),
@@ -66,7 +68,7 @@ class StripeGateway implements PaymentGatewayInterface
                 'order_no' => $data['order_no'] ?? '',
             ],
             'description' => "Order #{$data['order_no']}",
-        ]);
+        ], ['idempotency_key' => $idempotencyKey]);
 
         return [
             'gateway' => 'stripe',
@@ -92,6 +94,25 @@ class StripeGateway implements PaymentGatewayInterface
             'status' => $intent->status,
             'captured' => $intent->status === 'succeeded',
         ];
+    }
+
+    public function cancelPayment(string $txnId): bool
+    {
+        try {
+            return CircuitBreaker::call('stripe', function () use ($txnId) {
+                $intent = $this->client->paymentIntents->retrieve($txnId);
+                if ($intent->status === 'canceled') {
+                    return true;
+                }
+                if ($intent->status === 'succeeded') {
+                    return false; // 已扣款不可取消，交由回调/对账入账
+                }
+                $this->client->paymentIntents->cancel($txnId);
+                return true;
+            }, null, [CardException::class, InvalidRequestException::class]);
+        } catch (\Throwable $e) {
+            return false; // 网关异常/处理中不可取消：保守不取消订单
+        }
     }
 
     public function refundPayment(string $txnId, int|string|float $amount, string $currency = 'USD'): array
@@ -177,6 +198,7 @@ class PayPalGateway implements PaymentGatewayInterface
             'headers' => [
                 'Authorization' => "Bearer {$token}",
                 'Content-Type' => 'application/json',
+                'PayPal-Request-Id' => 'shop_pay_' . ($data['payment_id'] ?? $data['order_no'] ?? $data['order_id'] ?? uniqid('', true)),
             ],
             'json' => [
                 'intent' => 'CAPTURE',
@@ -222,6 +244,27 @@ class PayPalGateway implements PaymentGatewayInterface
             'status' => $result['status'] ?? 'COMPLETED',
             'captured' => ($result['status'] ?? '') === 'COMPLETED',
         ];
+    }
+
+    public function cancelPayment(string $txnId): bool
+    {
+        try {
+            return CircuitBreaker::call('paypal', function () use ($txnId) {
+                $token = $this->getAccessToken();
+                $response = $this->http->get("/v2/checkout/orders/{$txnId}", [
+                    'headers' => ['Authorization' => "Bearer {$token}", 'Content-Type' => 'application/json'],
+                ]);
+                $order = json_decode($response->getBody(), true);
+                // 已捕获/已完成不可取消，交由回调/对账入账
+                if (($order['status'] ?? '') === 'COMPLETED') {
+                    return false;
+                }
+                // PayPal 无取消订单接口：未捕获订单不会扣款，超市话窗口后允许本地作废
+                return true;
+            }, null, [GatewayBusinessException::class]);
+        } catch (\Throwable $e) {
+            return false;
+        }
     }
 
     public function refundPayment(string $txnId, int|string|float $amount, string $currency = 'USD'): array

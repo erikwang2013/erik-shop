@@ -5,6 +5,7 @@
 
 namespace app\process;
 
+use app\common\DistributedLock;
 use app\model\LogisticsCompanies;
 use app\model\Shipments;
 use GuzzleHttp\Client as HttpClient;
@@ -25,7 +26,8 @@ class ShipmentTrackingCron
         while (true) {
             $start = microtime(true);
             try {
-                self::run();
+                // 多实例互斥：同一时刻只允许一个实例执行
+                DistributedLock::once('lock:cron:shipment_tracking', fn () => self::run(), 3600);
             } catch (\Throwable $e) {
                 Log::error('ShipmentTrackingCron 执行异常: ' . $e->getMessage());
             }

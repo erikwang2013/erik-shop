@@ -18,21 +18,22 @@ use Webman\Session\RedisClusterSessionHandler;
 
 return [
 
-    'type' => 'file', // or redis or redis_cluster
+    // 负载均衡多实例共享 session：统一放 Redis（db1），不落本机文件
+    'type' => 'redis', // or file or redis_cluster
 
-    'handler' => FileSessionHandler::class,
+    'handler' => RedisSessionHandler::class,
 
     'config' => [
         'file' => [
             'save_path' => runtime_path() . '/sessions',
         ],
         'redis' => [
-            'host' => '127.0.0.1',
-            'port' => 6379,
-            'auth' => '',
+            'host' => getenv('REDIS_HOST') ?: '127.0.0.1',
+            'port' => (int) (getenv('REDIS_PORT') ?: 6379),
+            'auth' => getenv('REDIS_PASS') ?: '',
             'timeout' => 2,
-            'database' => '',
-            'prefix' => 'redis_session_',
+            'database' => 1,
+            'prefix' => 'shop_session:',
         ],
         'redis_cluster' => [
             'host' => ['127.0.0.1:7000', '127.0.0.1:7001', '127.0.0.1:7001'],

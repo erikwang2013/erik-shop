@@ -49,11 +49,14 @@ class DocumentPdfConsumer implements Consumer
             $dompdf->render();
 
             $dir = public_path() . '/documents';
-            if (!is_dir($dir)) {
-                @mkdir($dir, 0775, true);
+            if (!is_dir($dir) && !@mkdir($dir, 0775, true) && !is_dir($dir)) {
+                throw new \RuntimeException('单据目录创建失败: ' . $dir);
             }
             $fileName = $order->order_no . '_' . $type . '.pdf';
-            @file_put_contents($dir . '/' . $fileName, $dompdf->output());
+            if (@file_put_contents($dir . '/' . $fileName, $dompdf->output()) === false) {
+                // 写入失败不落库，避免返回 done 但文件不存在
+                throw new \RuntimeException('单据文件写入失败: ' . $fileName);
+            }
 
             $doc = OrderDocuments::where('order_id', $order->id)->where('type', $type)->first();
             if (!$doc) {

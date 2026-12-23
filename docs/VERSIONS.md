@@ -19,6 +19,17 @@ Copyright (c) 2026 erik <erik@erik.xyz> — https://erik.xyz
 
 ---
 
+## 2026-12-23 v1.5.8 并发与一致性修复轮
+
+- **Snowflake 分布式 ID**：service/admin 改用 Redis 共享序列号（`RedisSequenceResolver`），同 worker/datacenter 的多 worker 进程与多实例共用毫秒计数器，修复同毫秒主键冲突；admin 模型 Base 修复每次建模型 `new Snowflake()` 参数错位与序列重置、改为进程内单例；admin `support\Redis` 改为直接 phpredis（不再依赖缺失的 illuminate/redis）
+- **定时任务多实例互斥**：`DistributedLock::once()` 非阻塞抢锁，12 个 cron 进程全部加 `lock:cron:*`，负载均衡多副本仅一个实例执行
+- **支付中断与回滚**：Stripe `Idempotency-Key` / PayPal `PayPal-Request-Id` 绑定本地支付单；网关超时/断连/5xx 保留待支付单与幂等键重试（不再误标失败）；`PaymentSuccessService` 允许失败单因延迟回调/对账补单转为已支付（订单状态门闩兜底）；`shop_payments.transaction_no` 改可空（允许多条待支付单），附迁移 SQL `scripts/migrations/2026-12-23-payments-transaction-no-nullable.sql`
+- **待支付订单释放**：网关接口新增 `cancelPayment()`；新增 `PendingPaymentGuard`，用户取消与 `UnpaidOrderCron` 在 `lock:payment:{orderId}` 内先撤销网关交易再取消订单/恢复库存优惠券（PayPal 保留 `paypal_pending_hold_minutes` 窗口）；`PaymentReconcileCron` 取消超时 Stripe PaymentIntent、处理 PayPal 作废/过期/超窗口单
+- **负载均衡共享状态**：service/admin session 改为 Redis（db1，`shop_session:`）；admin Dockerfile 补 phpredis；compose 补 `REDIS_PASS`、Feed/隐私导出共享卷与环境变量（`FEED_OUTPUT_PATH` / `PRIVACY_EXPORTS_PATH`）；单据 PDF/Feed/隐私导出写入失败不再静默标记成功
+- **杂项**：`CartController::update` 加 用户+SKU 分布式锁；`docs/api.md` 同步取消订单行为；新增 `PaymentSuccessServiceTest` 失败单延迟入账用例
+
+---
+
 ## 2026-10-30 v1.5.7 订单/支付/安全修复轮
 
 - **未付款超时取消**：新增 `UnpaidOrderCron`（每 5 分钟），未付款订单 30 分钟后自动取消（`config/cron.php` → `unpaid_cancel_minutes=30`），恢复库存、退回优惠券、写库存流水/订单日志；已有进行中网关支付的订单跳过，避免取消后仍扣款

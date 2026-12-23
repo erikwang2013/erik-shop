@@ -5,6 +5,7 @@
 
 namespace app\process;
 
+use app\common\DistributedLock;
 use app\model\ReturnOrders;
 use support\Db;
 use support\Log;
@@ -23,7 +24,8 @@ class ReturnExpireCron
         while (true) {
             $start = microtime(true);
             try {
-                self::run();
+                // 多实例互斥：同一时刻只允许一个实例执行
+                DistributedLock::once('lock:cron:return_expire', fn () => self::run(), 600);
             } catch (\Throwable $e) {
                 Log::error('ReturnExpireCron 执行异常: ' . $e->getMessage());
             }

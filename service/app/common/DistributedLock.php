@@ -53,6 +53,23 @@ class DistributedLock
     }
 
     /**
+     * 不等待尝试执行（定时任务多实例互斥用）：拿不到锁直接返回 null
+     */
+    public static function once(string $key, callable $fn, int $ttl = 60): mixed
+    {
+        $token = uniqid('', true);
+        if (!Redis::set($key, $token, 'EX', $ttl, 'NX')) {
+            return null;
+        }
+
+        try {
+            return $fn();
+        } finally {
+            self::release($key, $token);
+        }
+    }
+
+    /**
      * 原子释放：仅当锁仍是自己持有的才删除
      */
     private static function release(string $key, string $token): void

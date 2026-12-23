@@ -214,4 +214,22 @@ class PaymentSuccessServiceTest extends IntegrationTestCase
         $this->assertSame('0.88', $settlement->payment_gateway_fee);   // 0.57971 + 0.30 = 0.87971 → 0.88
         $this->assertSame('18.11', $settlement->supplier_amount);
     }
+
+    #[Test]
+    public function failed_payment_can_be_marked_paid_on_late_success(): void
+    {
+        [$productId, $skuId] = $this->seedSku();
+        $order = $this->seedOrder(0, '100.00');
+        $this->seedItem($order, $productId, $skuId, 1, '100.00');
+        // 失败事件先到、成功事件后到（或对账补单）：失败单仍可入账，订单门闩保证只入账一次
+        $payment = $this->seedPayment($order, 'stripe', 3);
+
+        $this->assertTrue(PaymentSuccessService::apply($payment, 'qa_late_' . uniqid('', true)));
+
+        $order->refresh();
+        $payment->refresh();
+        $this->assertSame(1, (int) $order->status);
+        $this->assertSame(1, (int) $payment->status);
+        $this->assertSame(1, PlatformSettlements::where('order_id', $order->id)->count());
+    }
 }

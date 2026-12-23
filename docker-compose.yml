@@ -49,6 +49,7 @@ services:
       - DB_PASS=${DB_PASS:-change_me}
       - REDIS_HOST=redis
       - REDIS_PORT=6379
+      - REDIS_PASS=${REDIS_PASS:-}
       - ES_HOST=elasticsearch
       - ES_PORT=9200
       - JWT_SECRET=${JWT_SECRET:-change_me_to_random_256bit_string}
@@ -59,10 +60,15 @@ services:
       - ENCRYPTION_PREVIOUS_KEYS=${ENCRYPTION_PREVIOUS_KEYS:-}
       - CDN_ENABLED=${CDN_ENABLED:-false}
       - CDN_DOMAIN=${CDN_DOMAIN:-}
+      - FEED_OUTPUT_PATH=/app/public/feed
+      - PRIVACY_EXPORTS_PATH=/app/storage/privacy-exports
     volumes:
       - /app/runtime
       # service 运行时生成的单据 PDF（nginx 只读挂载同名卷），收窄避免遮蔽镜像内 favicon.ico 等
       - service_public:/app/public/documents
+      # Feed 与隐私导出文件落共享卷：多副本共享，跨主机部署需替换为 NFS/共享存储
+      - service_feed:/app/public/feed
+      - service_privacy:/app/storage/privacy-exports
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:8787/health"]
       interval: 30s
@@ -98,6 +104,7 @@ services:
       - DB_PASS=${DB_PASS:-change_me}
       - REDIS_HOST=redis
       - REDIS_PORT=6379
+      - REDIS_PASS=${REDIS_PASS:-}
       - HASHIDS_SALT=${HASHIDS_SALT:-change_me}
       - SNOWFLAKE_WORKER_ID=${SNOWFLAKE_WORKER_ID:-2}
       - SNOWFLAKE_DATACENTER_ID=${SNOWFLAKE_DATACENTER_ID:-1}
@@ -209,6 +216,8 @@ volumes:
   redis_data:
   es_data:
   service_public:
+  service_feed:
+  service_privacy:
   admin_uploads:
 
 networks:

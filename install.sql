@@ -646,7 +646,7 @@ CREATE TABLE `shop_payments` (
     `user_id` BIGINT UNSIGNED NOT NULL,
     `gateway` VARCHAR(32) NOT NULL COMMENT '支付网关 stripe/paypal/klarna/adyen',
     `method` VARCHAR(32) NOT NULL DEFAULT '' COMMENT '支付方式 card/ideal/klarna_paylater',
-    `transaction_no` VARCHAR(256) NOT NULL DEFAULT '' COMMENT '网关交易号',
+    `transaction_no` VARCHAR(256) NULL DEFAULT NULL COMMENT '网关交易号（待支付为 NULL，允许多条待支付单）',
     `amount` DECIMAL(12,2) NOT NULL COMMENT '支付金额',
     `currency_code` CHAR(3) NOT NULL DEFAULT 'USD',
     `status` TINYINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '0待支付/1已支付/2已退款/3失败',

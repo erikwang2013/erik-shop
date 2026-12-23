@@ -5,6 +5,7 @@
 
 namespace app\process;
 
+use app\common\DistributedLock;
 use app\common\Money;
 use app\model\ProductFeedLogs;
 use app\model\ProductFeeds;
@@ -26,7 +27,8 @@ class ProductFeedCron
         while (true) {
             $start = microtime(true);
             try {
-                self::run();
+                // 多实例互斥：同一时刻只允许一个实例执行
+                DistributedLock::once('lock:cron:product_feed', fn () => self::run(), 1800);
             } catch (\Throwable $e) {
                 Log::error('ProductFeedCron 执行异常: ' . $e->getMessage());
             }
@@ -45,8 +47,9 @@ class ProductFeedCron
 
         $dir = (string) config('feed.output_path', base_path() . '/public/feed');
         $dir = rtrim($dir, '/');
-        if (!is_dir($dir)) {
-            mkdir($dir, 0777, true);
+        if (!is_dir($dir) && !@mkdir($dir, 0777, true) && !is_dir($dir)) {
+            Log::error('ProductFeedCron 创建输出目录失败: ' . $dir);
+            return;
         }
 
         foreach ($feeds as $feed) {
@@ -68,7 +71,9 @@ class ProductFeedCron
                     ]);
                 }
                 $filename = "{$feed->id}_{$feed->type}_" . date('Ymd') . '.tsv';
-                file_put_contents("{$dir}/{$filename}", implode("\n", $lines));
+                if (file_put_contents("{$dir}/{$filename}", implode("\n", $lines)) === false) {
+                    throw new \RuntimeException('Feed 文件写入失败: ' . $filename);
+                }
 
                 $feed->last_synced_at = date('Y-m-d H:i:s');
                 $feed->save();

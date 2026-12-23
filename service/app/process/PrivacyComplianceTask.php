@@ -5,6 +5,7 @@
 
 namespace app\process;
 
+use app\common\DistributedLock;
 use app\model\Orders;
 use app\model\PrivacyRequests;
 use app\model\UserAddresses;
@@ -33,7 +34,8 @@ class PrivacyComplianceTask
     {
         while (true) {
             try {
-                self::run();
+                // 多实例互斥：同一时刻只允许一个实例执行
+                DistributedLock::once('lock:cron:privacy_compliance', fn () => self::run(), 1800);
             } catch (\Throwable $e) {
                 Log::error('PrivacyComplianceTask 执行异常: ' . $e->getMessage());
             }
@@ -74,12 +76,18 @@ class PrivacyComplianceTask
             ->where('status', 'pending')
             ->get();
         foreach ($exports as $req) {
-            $dir = runtime_path() . '/privacy-exports';
-            if (!is_dir($dir)) {
-                @mkdir($dir, 0775, true);
+            $dir = (string) config('privacy.exports_path', runtime_path() . '/privacy-exports');
+            if (!is_dir($dir) && !@mkdir($dir, 0775, true) && !is_dir($dir)) {
+                Log::error('PrivacyComplianceTask 创建导出目录失败: ' . $dir);
+                continue;
             }
             $file = $dir . '/user-' . $req->user_id . '-' . date('YmdHis') . '.json';
-            @file_put_contents($file, json_encode(self::collectUserData((int) $req->user_id), JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT));
+            $written = @file_put_contents($file, json_encode(self::collectUserData((int) $req->user_id), JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT));
+            if ($written === false) {
+                // 写入失败保持 pending，下一轮重试，避免标记完成却无文件
+                Log::error('PrivacyComplianceTask 写入导出文件失败: ' . $file);
+                continue;
+            }
             $req->status = 'completed';
             $req->completed_at = date('Y-m-d H:i:s');
             $req->admin_note = '数据导出文件: ' . basename($file);

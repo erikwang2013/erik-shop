@@ -481,7 +481,7 @@ Copyright (c) 2026 erik <erik@erik.xyz> — https://erik.xyz
 
 > 仅状态=0(待付款)可取消。取消会恢复库存、写库存流水/订单日志、退还本单优惠券并回退 `Coupons.used_qty`，重复取消不会重复恢复。
 
-**自动取消：** 未付款订单创建 30 分钟后由 `UnpaidOrderCron` 自动取消（每 5 分钟扫描，`config/cron.php` 的 `unpaid_cancel_minutes` 可配）。已有进行中网关支付（`shop_payments.status=0` 且 `transaction_no != ''`）的订单会跳过，避免取消后用户仍完成扣款。
+**自动取消：** 未付款订单创建 30 分钟后由 `UnpaidOrderCron` 自动取消（每 5 分钟扫描，`config/cron.php` 的 `unpaid_cancel_minutes` 可配）。若存在待支付网关单，会先撤销网关交易（Stripe 取消 PaymentIntent；PayPal 留 `paypal_pending_hold_minutes` 窗口后作废）；撤销失败（已支付/处理中）则跳过，避免取消后用户仍完成扣款。用户手动取消同样先撤销待支付网关交易。
 
 ### 5.5 商业发票 `GET /api/orders/{id}/documents/invoice`
 

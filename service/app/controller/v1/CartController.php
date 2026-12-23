@@ -8,6 +8,7 @@ namespace app\controller\v1;
 use app\common\ApiResponse;
 use app\common\Cdn;
 use app\common\DistributedLock;
+use app\common\LockTimeoutException;
 use app\model\Carts;
 use app\model\ProductSkus;
 use Webman\Http\Request;
@@ -123,20 +124,28 @@ class CartController extends \app\controller\BaseApiController
             return ApiResponse::fail('购物车记录不存在', 404);
         }
 
-        if ($quantity === 0) {
-            $cart->delete();
-            return ApiResponse::success(null, '已移除');
+        // 与加购共用 用户+SKU 锁：避免数量读改写竞态
+        try {
+            return DistributedLock::run("lock:cart:{$userId}:{$cart->sku_id}", function () use ($cart, $quantity, $userId) {
+                $fresh = Carts::where('id', $cart->id)->where('user_id', $userId)->first();
+                if (!$fresh) {
+                    return ApiResponse::fail('购物车记录不存在', 404);
+                }
+                if ($quantity === 0) {
+                    $fresh->delete();
+                    return ApiResponse::success(null, '已移除');
+                }
+                $sku = ProductSkus::find($fresh->sku_id);
+                if ($sku && $sku->stock < $quantity) {
+                    return ApiResponse::fail('库存不足', 422);
+                }
+                $fresh->quantity = $quantity;
+                $fresh->save();
+                return ApiResponse::success(null, '已更新');
+            });
+        } catch (LockTimeoutException $e) {
+            return ApiResponse::fail('操作繁忙，请稍后重试', 429);
         }
-
-        $sku = ProductSkus::find($cart->sku_id);
-        if ($sku && $sku->stock < $quantity) {
-            return ApiResponse::fail('库存不足', 422);
-        }
-
-        $cart->quantity = $quantity;
-        $cart->save();
-
-        return ApiResponse::success(null, '已更新');
     }
 
     /**
